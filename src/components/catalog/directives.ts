@@ -115,3 +115,25 @@ export interface OrderSuccessDirectiveProps {
   /** Whether to show the fulfillment tracker. */
   showTracker?: boolean;
 }
+
+/**
+ * External store search results (M3b) — shown when the catalogue has no match
+ * and the agent searched the web. Each result is outside Markto; the tracked
+ * link (/r/{code}) is the only safe way to open it.
+ */
+export interface ExternalStoreResultItem {
+  store_name: string;
+  store_domain?: string;
+  product_title: string;
+  price_text?: string | null;
+  /** Tracked redirect URL (e.g. https://api.markto.site/r/AbCdEf). Null when absent. */
+  target_url?: string | null;
+  snippet?: string;
+}
+
+export interface ExternalStoreResultsDirectiveProps {
+  results: ExternalStoreResultItem[];
+  limit?: number;
+  /** Always present; must be shown verbatim to the user. */
+  disclosure?: string;
+}

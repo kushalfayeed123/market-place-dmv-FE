@@ -27,6 +27,7 @@ import {
 import { ProductCard } from "./components/catalog/ProductCard";
 import { ProductDetail } from "./components/catalog/ProductDetail";
 import { ShareLinkCard } from "./components/catalog/ShareLinkCard";
+import { ExternalStoreResults } from "./components/catalog/ExternalStoreResults";
 import { KBResultList, type KBSearchResult } from "./components/catalog/KBResultCard";
 import { CartSummary } from "./components/cart/CartSummary";
 import { repriceCart } from "./components/cart/cartPricing";
@@ -56,6 +57,7 @@ import type {
   OrderDetailDirectiveProps,
   OrderSuccessDirectiveProps,
   ShareLinkDirectiveProps,
+  ExternalStoreResultsDirectiveProps,
 } from "./components/catalog/directives";
 import type { Order } from "./components/orders/OrderList";
 import { orderStatusNote } from "./components/orders/orderListUtils";
@@ -415,6 +417,10 @@ function RenderDirective({
         is_active={typeof sp.is_active === "string" ? sp.is_active : undefined}
       />
     );
+  }
+  if (directive.component === "ExternalStoreResults") {
+    const ep = props as unknown as ExternalStoreResultsDirectiveProps;
+    return <ExternalStoreResults results={ep.results ?? []} disclosure={ep.disclosure} />;
   }
 
   if (directive.component === "SignInPrompt") {

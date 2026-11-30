@@ -24,6 +24,7 @@ export type ComponentName =
   | "MerchantProfile"
   | "FulfillmentTracker"
   | "ShareLink"
+  | "ExternalStoreResults"
   | "SignInPrompt"
   | "ErrorMessage";
 
