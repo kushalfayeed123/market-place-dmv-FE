@@ -54,7 +54,11 @@ export function DigitalLibrary({ onClose }: { onClose: () => void }) {
         if (!cancelled) {
           setItems(
             products
-              .filter((product) => product.fulfillment_type === "digital" && product.digital_file_url)
+              // Show every purchased digital product — even if the merchant
+              // has not uploaded the file yet (digital_file_url is null).
+              // The "Read now" button will surface a friendly error until the
+              // asset is available.
+              .filter((product) => product.fulfillment_type === "digital")
               .map((product) => ({ product })),
           );
         }
