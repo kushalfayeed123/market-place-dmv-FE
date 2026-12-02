@@ -980,6 +980,63 @@ export default function App() {
   useEffect(() => {
     const stored = agentGateway.getStoredSessionId();
     agentGateway.connect(stored ?? undefined);
+
+    // ── Keep-alive ping ──────────────────────────────────────────────────
+    // The agent gateway (Render) sleeps after ~15 min of inactivity.  Ping
+    // /health on mount and periodically so the service stays warm and the
+    // status indicator shows "online" without waiting for a user message.
+    // Retries with backoff while the service is cold-starting.
+    let pingTimer: number | undefined;
+    let retryTimer: number | undefined;
+    let cancelled = false;
+
+    async function keepAliveLoop() {
+      // Initial attempt immediately on mount.
+      let ok = await agentGateway.ping(10_000);
+      if (cancelled) return;
+      setAgentConnected(ok);
+
+      if (!ok) {
+        // Cold start — retry with exponential backoff (2s → 4s → 8s → 16s → 30s cap)
+        let delay = 2_000;
+        const retry = async () => {
+          if (cancelled) return;
+          ok = await agentGateway.ping(15_000);
+          if (cancelled) return;
+          setAgentConnected(ok);
+          if (ok) {
+            // Service is warm — switch to a light periodic keep-alive.
+            startPeriodicPing();
+          } else {
+            delay = Math.min(delay * 2, 30_000);
+            retryTimer = window.setTimeout(retry, delay);
+          }
+        };
+        retryTimer = window.setTimeout(retry, delay);
+      } else {
+        startPeriodicPing();
+      }
+    }
+
+    function startPeriodicPing() {
+      // Ping every 5 minutes to stay well under Render's 15-min sleep window.
+      // Each ping is a 1 KB GET — negligible bandwidth.
+      pingTimer = window.setInterval(async () => {
+        if (cancelled) return;
+        const ok = await agentGateway.ping(8_000);
+        if (!cancelled) setAgentConnected(ok);
+        if (!ok) {
+          // A ping failed — the service may have slept; fall back to the
+          // aggressive retry loop instead of the slow interval.
+          window.clearInterval(pingTimer);
+          pingTimer = undefined;
+          void keepAliveLoop();
+        }
+      }, 5 * 60_000);
+    }
+
+    void keepAliveLoop();
+
     agentGateway.setHandlers({
       onSession: () => {
         touch();
@@ -1012,7 +1069,10 @@ export default function App() {
       }
     }, 5000);
     return () => {
+      cancelled = true;
       window.clearInterval(watchdog);
+      if (pingTimer !== undefined) window.clearInterval(pingTimer);
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       agentGateway.disconnect();
     };
   }, []);

@@ -62,6 +62,35 @@ export class AgentGatewayClient {
   }
 
   /**
+   * Silent health ping to the gateway's /health endpoint.
+   *
+   * Used as a keep-alive: on Render (and similar hosts) the gateway is put to
+   * sleep after ~15 min of inactivity.  A lightweight GET /health wakes it up
+   * without consuming model tokens or creating sessions.  Returns true when the
+   * gateway responded with a 2xx status, false on any failure (network error,
+   * non-2xx, timeout).  Never throws — callers use it for background keep-alive.
+   */
+  async ping(timeoutMs = 8_000): Promise<boolean> {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(`${this.baseUrl}/health`, {
+          method: "GET",
+          signal: controller.signal,
+          // Avoid any caching layer answering on the gateway's behalf.
+          cache: "no-store",
+        });
+        return res.ok;
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Clear the agent session cart. Called after an order and its payment mode
    * are confirmed, so a later "show my cart" returns an empty cart.
    * Best-effort: the UI cart is cleared locally regardless of the outcome.
