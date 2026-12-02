@@ -133,6 +133,50 @@ export class AgentGatewayClient {
     }
   }
 
+  /**
+   * Browser geolocation (web only).  Asks the user for permission via
+   * navigator.geolocation, reverse-geocodes the coordinates to a city/area
+   * name via a free geocoder, and caches the result.  Returns the city/area
+   * string or null when unavailable/denied.  Never called automatically —
+   * the caller must invoke it explicitly (e.g. on first external-store
+   * search) so the browser permission prompt is user-initiated.
+   */
+  private geoCache: string | null = null;
+
+  async requestLocation(): Promise<string | null> {
+    if (this.geoCache) return this.geoCache;
+    if (typeof navigator === "undefined" || !navigator.geolocation) return null;
+    try {
+      const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: false,
+          timeout: 10_000,
+          maximumAge: 10 * 60_000, // cache for 10 min
+        });
+      });
+      // Reverse-geocode via OpenStreetMap Nominatim (free, no key).
+      const lat = pos.coords.latitude;
+      const lon = pos.coords.longitude;
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=10&accept-language=en`,
+        { headers: { Accept: "application/json" } },
+      );
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        address?: { city?: string; town?: string; village?: string; state?: string; country?: string };
+      };
+      const addr = data.address ?? {};
+      const place = addr.city ?? addr.town ?? addr.village ?? addr.state ?? addr.country ?? null;
+      if (place) {
+        this.geoCache = place;
+        return place;
+      }
+      return null;
+    } catch {
+      return null; // user denied or geolocation unavailable
+    }
+  }
+
     /** Send a user message; resolves when the turn's event stream completes. */
   async sendMessage(
     message: string,
@@ -158,6 +202,9 @@ export class AgentGatewayClient {
           session_id: this.sessionId ?? undefined,
           confirmed_token: confirmedToken ?? undefined,
           user_token: this.getAuthToken() ?? undefined,
+          // Web geolocation: forward the user-permitted city/area (if any)
+          // so the agent can use it for external searches without asking.
+          location: this.geoCache ?? undefined,
         }),
         signal: controller.signal,
       });
