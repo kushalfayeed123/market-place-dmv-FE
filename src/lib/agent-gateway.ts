@@ -177,10 +177,14 @@ export class AgentGatewayClient {
     }
   }
 
-    /** Send a user message; resolves when the turn's event stream completes. */
+    /** Send a user message; resolves when the turn's event stream completes.
+     *  `imageDataUrl` (optional) is a base64 data-URL of a photo the user attached —
+     *  used for vision flows (image search for buyers, product-draft suggestion
+     *  for merchants).  The gateway decodes it into the session's inbound media. */
   async sendMessage(
     message: string,
     confirmedToken?: string,
+    imageDataUrl?: string,
   ): Promise<void> {
     if (!this.ready) {
       this.handlers.onError?.("The assistant isn't connected yet — please try again.");
@@ -205,6 +209,8 @@ export class AgentGatewayClient {
           // Web geolocation: forward the user-permitted city/area (if any)
           // so the agent can use it for external searches without asking.
           location: this.geoCache ?? undefined,
+          // Optional attached photo (base64 data-URL) for vision flows.
+          image: imageDataUrl ?? undefined,
         }),
         signal: controller.signal,
       });

@@ -47,17 +47,15 @@ export function ProductCard({
   const tracked = (product.inventory_policy ?? "tracked") === "tracked";
   const outOfStock = tracked && stock === 0;
   const lowStock = stock !== undefined && stock > 0 && stock <= 10;
-  const meta = [cleanLabel(product.merchant_name), product.category_name]
-    .filter(Boolean)
-    .join(" · ");
+  const meta = cleanLabel(product.merchant_name);
 
   return (
-    <article className="group flex h-full flex-col overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white shadow-[var(--shadow-sm)] transition-shadow hover:shadow-[var(--shadow-md)]">
+    <article className="group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-[var(--radius-card)] border border-[var(--line)] bg-[var(--card)] transition-colors hover:border-[#b9b3a7]">
       <button
         type="button"
         onClick={() => onView?.(product)}
         aria-label={`View ${product.name}`}
-        className="relative block aspect-square w-full overflow-hidden bg-slate-100 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-primary)]"
+        className="relative block aspect-square w-full overflow-hidden bg-[var(--ph)] outline-none after:absolute after:inset-0"
       >
         {images[0] && !broken ? (
           <>
@@ -79,77 +77,80 @@ export function ProductCard({
           </>
         ) : (
           <span className="flex h-full w-full items-center justify-center">
-            <Package size={40} className="text-slate-300" />
+            <Package size={40} className="text-[#c9c2b5]" />
           </span>
         )}
         {badge && (
-          <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-[var(--color-agent)] px-2 py-1 text-xs font-medium text-white shadow-sm">
+          <span className="absolute left-2 top-2 z-10 inline-flex items-center gap-1 rounded-full bg-[var(--accent)] px-2 py-1 text-xs font-semibold text-[var(--ink)]">
             <Sparkles size={12} /> {badge}
           </span>
         )}
         {outOfStock && (
-          <span className="absolute inset-0 flex items-center justify-center bg-white/75 text-sm font-semibold text-slate-600">
+          <span className="absolute inset-0 z-10 flex items-center justify-center bg-white/75 text-sm font-semibold text-slate-600">
             Sold out
           </span>
         )}
       </button>
 
-      <div className="flex flex-1 flex-col gap-1 p-3">
+      <div className="flex flex-1 flex-col gap-1 p-4 pb-4">
+        {product.category_name && (
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+            {product.category_name}
+          </p>
+        )}
+        <h3 className="line-clamp-2 text-[17px] font-semibold leading-snug text-[var(--ink)]" title={product.name}>
+          {product.name}
+        </h3>
         {meta && (
-          <p className="truncate text-xs text-[var(--color-muted)]" title={meta}>
+          <p className="truncate text-[13px] text-[var(--ink-muted)]" title={meta}>
             {meta}
           </p>
         )}
-        <h3 className="text-sm font-medium leading-snug text-[var(--color-foreground)]">
-          <button
-            type="button"
-            onClick={() => onView?.(product)}
-            title={product.name}
-            className="line-clamp-2 text-left hover:underline focus-visible:underline focus-visible:outline-none"
-          >
-            {product.name}
-          </button>
-        </h3>
 
-        {product.rating !== undefined && (
-          <p className="flex items-center gap-1 text-xs text-[var(--color-muted)]">
-            <Star size={12} className="fill-[var(--color-accent)] text-[var(--color-accent)]" />
-            <span className="font-medium text-[var(--color-foreground)]">{product.rating}</span>
-            {product.reviews !== undefined && <span>({product.reviews.toLocaleString()})</span>}
-          </p>
-        )}
+        <div className="mt-auto flex items-baseline justify-between gap-2 pt-2.5">
+          <span className="text-[17px] font-bold text-[var(--ink)]">
+            {formatMoney(product.price.amount, product.price.currency)}
+          </span>
+          {product.rating !== undefined && (
+            <span className="flex items-center gap-1 text-[13px] font-medium text-[var(--ink-muted)]">
+              <Star size={12} className="fill-[var(--accent)] text-[var(--accent)]" />
+              {product.rating}
+              {product.reviews !== undefined && <span>({product.reviews.toLocaleString()})</span>}
+            </span>
+          )}
+        </div>
 
         {lowStock && (
-          <p className="text-xs font-medium text-[var(--color-warning-fg)]">
+          <p className="pt-1 text-xs font-medium text-[var(--accent)]">
             Only {product.quantity_available} left
           </p>
         )}
 
-        <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-2">
-          <span className="font-[var(--font-mono)] text-base font-semibold text-[var(--color-foreground)]">
-            {formatMoney(product.price.amount, product.price.currency)}
-          </span>
-          <button
-            type="button"
-            disabled={outOfStock || cartState === "adding"}
-            onClick={() => onAddToCart?.(product)}
-            aria-live="polite"
-            className={
-              "inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50 " +
-              (cartState === "added"
-                ? "bg-[var(--color-success-fg)]"
-                : "bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)]")
-            }
-          >
-            {cartState === "adding" ? (
-              <><Loader2 size={14} className="animate-spin" /> Adding</>
-            ) : cartState === "added" ? (
-              <><Check size={14} /> Added</>
-            ) : (
-              <><ShoppingCart size={14} /> Add</>
-            )}
-          </button>
-        </div>
+        <button
+          type="button"
+          disabled={outOfStock || cartState === "adding"}
+          onClick={(e) => {
+            e.stopPropagation();
+            onAddToCart?.(product);
+          }}
+          aria-live="polite"
+          className={
+            "relative z-10 mt-3 w-full rounded-[10px] py-[11px] text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 " +
+            (cartState === "added"
+              ? "bg-[var(--color-success-fg)] text-white"
+              : "bg-[var(--ink)] text-[var(--paper)] hover:bg-[#2c2f38]")
+          }
+        >
+          {cartState === "adding" ? (
+            <span className="inline-flex items-center gap-1.5"><Loader2 size={14} className="animate-spin" /> Adding</span>
+          ) : cartState === "added" ? (
+            <span className="inline-flex items-center gap-1.5"><Check size={14} /> Added</span>
+          ) : outOfStock ? (
+            "Sold out"
+          ) : (
+            <span className="inline-flex items-center gap-1.5"><ShoppingCart size={14} /> Add to bag</span>
+          )}
+        </button>
       </div>
     </article>
   );

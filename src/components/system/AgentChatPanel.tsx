@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useRef, useEffect, type ReactNode, type FormEvent } from "react";
-import { Send, Sparkles, Trash2, ChevronDown, Loader2 } from "lucide-react";
+import { useState, useRef, useEffect, type ReactNode, type FormEvent, type ChangeEvent } from "react";
+import { Send, Sparkles, Trash2, ChevronDown, Loader2, ImagePlus, X } from "lucide-react";
 import type { UiDirective } from "@/types/components";
 import { ProductGridSkeleton } from "../catalog/ProductGrid";
 
@@ -9,11 +9,29 @@ export interface ChatMessage {
   id: string;
   role: "user" | "agent";
   content?: string;
+  /** Attached photo (data-URL) the user sent with this message, if any. */
+  imageUrl?: string;
   directive?: UiDirective;
   timestamp: Date;
 }
 
 const COLLAPSIBLE = new Set(["ProductGrid", "ProductDetail", "CartSummary", "OrderList", "OrderDetail"]);
+
+/**
+ * "Big" result widgets render in the main content area (anchored at
+ * `resultsAnchorId`), never inline in the narrow chat sidebar — the chat
+ * only shows a one-line summary chip per result that scrolls to it.
+ */
+const BIG_RESULTS = new Set([
+  "ProductGrid",
+  "ProductCard",
+  "ProductDetail",
+  "CategoryList",
+  "CartSummary",
+  "OrderList",
+  "OrderDetail",
+  "ExternalStoreResults",
+]);
 
 /** `inert` blocks mouse, keyboard and assistive-tech interaction (React 18 has no typed prop for it). */
 const inertProps = (on: boolean) => (on ? ({ inert: "" } as Record<string, string>) : {});
@@ -46,10 +64,14 @@ function summarize(d: UiDirective): string {
   return `Viewed ${typeof p.name === "string" ? p.name : "a product"}`;
 }
 
-function AgentAvatar() {
+/** markto assistant avatar — accent circle with the serif "m" (redesign.html). */
+export function AgentAvatar() {
   return (
-    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-agent-soft)] text-[var(--color-agent)]">
-      <Sparkles size={15} />
+    <div
+      aria-hidden="true"
+      className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full bg-[var(--accent)] font-[var(--font-serif)] text-xl font-bold text-[var(--ink)]"
+    >
+      m
     </div>
   );
 }
@@ -57,14 +79,11 @@ function AgentAvatar() {
 /** One bubble component for BOTH the live (streaming) text and the committed message, so the swap is invisible. */
 function AgentBubble({ children, live }: { children: ReactNode; live?: boolean }) {
   return (
-    <div className="flex gap-2.5">
-      <AgentAvatar />
-      <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-tl-md border border-[var(--color-border)] bg-white px-4 py-2.5 text-sm leading-relaxed">
-        {children}
-        {live && (
-          <span aria-hidden="true" className="ml-0.5 inline-block h-4 w-[2px] translate-y-0.5 animate-pulse bg-[var(--color-agent)]" />
-        )}
-      </div>
+    <div className="max-w-[92%] self-start whitespace-pre-wrap rounded-2xl rounded-bl-md bg-[var(--dark2)] px-4 py-3 text-[15px] leading-relaxed text-[var(--paper)]">
+      {children}
+      {live && (
+        <span aria-hidden="true" className="ml-0.5 inline-block h-4 w-[2px] translate-y-0.5 animate-pulse bg-[var(--accent)]" />
+      )}
     </div>
   );
 }
@@ -73,7 +92,7 @@ function TypingDots() {
   return (
     <span className="inline-flex items-center gap-1 py-1" aria-label="Agent is typing">
       {[0, 1, 2].map((i) => (
-        <span key={i} className="h-1.5 w-1.5 animate-bounce rounded-full bg-slate-400" style={{ animationDelay: `${i * 120}ms` }} />
+        <span key={i} className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--paper)]/50" style={{ animationDelay: `${i * 120}ms` }} />
       ))}
     </span>
   );
@@ -85,12 +104,12 @@ function ResultsPlaceholder({ kinds }: { kinds: string[] }) {
     return <ProductGridSkeleton count={5} />;
   }
     if (kinds.includes("ProductDetail")) {
-    return <div aria-hidden="true" className="h-72 animate-pulse rounded-2xl bg-slate-100" />;
+    return <div aria-hidden="true" className="h-72 animate-pulse rounded-2xl bg-[var(--dark2)]" />;
   }
   if (kinds.includes("PaymentCapturePanel")) {
-    return <div aria-hidden="true" className="h-40 animate-pulse rounded-2xl bg-slate-100 w-full max-w-md" />;
+    return <div aria-hidden="true" className="h-40 w-full max-w-md animate-pulse rounded-2xl bg-[var(--dark2)]" />;
   }
-  return <div aria-hidden="true" className="h-24 animate-pulse rounded-2xl bg-slate-100" />;
+  return <div aria-hidden="true" className="h-24 animate-pulse rounded-2xl bg-[var(--dark2)]" />;
 }
 
 export interface AgentTranscriptProps {
@@ -102,10 +121,14 @@ export interface AgentTranscriptProps {
   /** Components of results received but held back until the reply is complete. */
   pendingKinds?: string[];
   starters?: string[];
-  onSend: (message: string) => void;
+  onSend: (message: string, imageDataUrl?: string) => void;
   onClear?: () => void;
   /** `isLatest` is false for older results of the same type, which should be read-only. */
   renderDirective?: (directive: UiDirective, meta: { id: string; isLatest: boolean }) => ReactNode;
+  /** Extra classes for the scrollable message area (the dark sidebar card owns the chrome). */
+  className?: string;
+  /** DOM id of the main results area; big-widget summary chips scroll here. */
+  resultsAnchorId?: string;
 }
 
 export function AgentTranscript({
@@ -117,6 +140,8 @@ export function AgentTranscript({
   onSend,
   onClear,
   renderDirective,
+  className,
+  resultsAnchorId = "shelf-results",
 }: AgentTranscriptProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const prevCount = useRef(0);
@@ -144,35 +169,32 @@ export function AgentTranscript({
     if (m.directive && COLLAPSIBLE.has(m.directive.component)) lastIndexByComponent.set(m.directive.component, i);
   });
 
-  const toggle = (id: string) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  // Big result widgets live in the main content area; the chat shows a chip.
+  const showResultsChip = (d: UiDirective) => {
+    if (!BIG_RESULTS.has(d.component)) return false;
+    return true;
+  };
+  const scrollToResults = () =>
+    document.getElementById(resultsAnchorId)?.scrollIntoView({ block: "start", behavior: "smooth" });
 
   if (messages.length === 0 && !isSearching) {
     return (
-      <div className="space-y-4">
+      <div className={"flex flex-col gap-3 " + (className ?? "")}>
         {statusText && (
-          <p role="status" className="rounded-xl border border-[var(--color-border)] bg-white px-4 py-3 text-sm text-[var(--color-muted)]">
+          <p role="status" className="rounded-2xl border border-[var(--dark-line)] bg-[var(--dark2)] px-4 py-3 text-sm text-[var(--paper)]/70">
             {statusText}
           </p>
         )}
+        <AgentBubble>
+          Here to help you browse — tell me what you need in plain English.
+        </AgentBubble>
         {starters?.length ? (
-          <div className="rounded-3xl bg-[var(--color-primary-soft)] px-6 py-10 text-center sm:py-14">
-            <h1 className="text-2xl font-semibold sm:text-3xl">What are you shopping for?</h1>
-            <p className="mx-auto mt-2 max-w-md text-sm text-[var(--color-muted)]">
-              Describe it in your own words, including budget and use. The agent searches the whole marketplace.
-            </p>
-            <div className="mt-5 flex flex-wrap justify-center gap-2">
-              {starters.map((s) => (
-                <button key={s} type="button" onClick={() => onSend(s)} className="h-10 rounded-full border border-[var(--color-border)] bg-white px-4 text-sm hover:border-[var(--color-primary)]">
-                  {s}
-                </button>
-              ))}
-            </div>
+          <div className="flex flex-wrap gap-2 px-1">
+            {starters.map((s) => (
+              <button key={s} type="button" onClick={() => onSend(s)} className="rounded-full border border-[var(--dark-line)] bg-transparent px-3.5 py-2 text-[13px] text-[var(--paper)] hover:bg-white/10">
+                {s}
+              </button>
+            ))}
           </div>
         ) : null}
       </div>
@@ -180,13 +202,13 @@ export function AgentTranscript({
   }
 
   return (
-    <div className="space-y-5">
+    <div className={"flex flex-col gap-4 " + (className ?? "")}>
       <div className="flex justify-end">
         <button
           type="button"
           onClick={onClear}
           disabled={isSearching}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm text-[var(--color-muted)] hover:bg-slate-100 hover:text-[var(--color-foreground)] disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm text-[var(--paper)]/60 hover:bg-white/10 hover:text-[var(--paper)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Trash2 size={14} /> Clear conversation
         </button>
@@ -196,38 +218,50 @@ export function AgentTranscript({
       <div
         {...inertProps(isSearching)}
         aria-busy={isSearching}
-        className={"space-y-5 transition-opacity duration-200 " + (isSearching ? "opacity-70" : "")}
+        className={"flex flex-col gap-5 transition-opacity duration-200 " + (isSearching ? "opacity-70" : "")}
       >
         {messages.map((msg, i) => {
           const d = msg.directive;
-          const superseded =
-            d && COLLAPSIBLE.has(d.component) && lastIndexByComponent.get(d.component)! > i && !expanded.has(msg.id);
+          const isLatestResult =
+            d && COLLAPSIBLE.has(d.component) && lastIndexByComponent.get(d.component) === i;
           return (
             <div key={msg.id} id={`msg-${msg.id}`} className="scroll-mt-20">
               {msg.role === "user" ? (
                 <div className="flex justify-end">
-                  <div className="max-w-[85%] rounded-2xl rounded-br-md bg-[var(--color-primary)] px-4 py-2.5 text-sm text-white">
+                  <div className="max-w-[92%] self-end space-y-2 rounded-2xl rounded-br-md bg-[var(--paper)] px-4 py-3 text-[15px] leading-relaxed text-[var(--ink)]">
+                    {msg.imageUrl && (
+                      <img
+                        src={msg.imageUrl}
+                        alt="Attached by you"
+                        className="max-h-48 rounded-lg object-cover"
+                      />
+                    )}
                     {msg.content}
                   </div>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="flex flex-col gap-3">
                   {msg.content && <AgentBubble>{msg.content}</AgentBubble>}
                   {d &&
-                    (superseded ? (
+                    (showResultsChip(d) ? (
                       <button
                         type="button"
-                        onClick={() => toggle(msg.id)}
-                        className="flex h-11 w-full items-center justify-between rounded-xl border border-[var(--color-border)] bg-white px-4 text-sm text-[var(--color-muted)] hover:border-[var(--color-primary)]"
+                        onClick={scrollToResults}
+                        className={
+                          "flex h-11 w-full items-center justify-between rounded-xl border px-4 text-sm hover:border-[var(--paper)]/40 " +
+                          (isLatestResult
+                            ? "border-[var(--accent)] bg-[var(--dark2)] text-[var(--paper)]"
+                            : "border-[var(--dark-line)] bg-[var(--dark2)] text-[var(--paper)]/70")
+                        }
                       >
                         {summarize(d)}
-                        <span className="flex items-center gap-1 font-medium text-[var(--color-primary)]">
-                          Show <ChevronDown size={14} />
+                        <span className="flex items-center gap-1 font-medium text-[var(--accent)]">
+                          View <ChevronDown size={14} className="rotate-[-90deg]" />
                         </span>
                       </button>
                     ) : (
                       <div className="mp-reveal w-full">
-                        {renderDirective?.(d, { id: msg.id, isLatest: lastIndexByComponent.get(d.component) === i })}
+                        {renderDirective?.(d, { id: msg.id, isLatest: !!isLatestResult })}
                       </div>
                     ))}
                 </div>
@@ -239,13 +273,17 @@ export function AgentTranscript({
 
       {/* The reply currently being written. Results arrive only after it is complete. */}
       {isSearching && (
-        <div ref={liveRef} className="space-y-3">
+        <div ref={liveRef} className="flex flex-col gap-3">
           <AgentBubble live={!!statusText}>{statusText ? statusText : <TypingDots />}</AgentBubble>
-          {pendingKinds.length > 0 && <ResultsPlaceholder kinds={pendingKinds} />}
+          {pendingKinds.some((k) => BIG_RESULTS.has(k)) && (
+            <p role="status" className="text-[13px] text-[var(--paper)]/50">
+              Preparing results…
+            </p>
+          )}
         </div>
       )}
       {!isSearching && statusText && (
-        <p role="status" className="rounded-xl border border-[var(--color-border)] bg-white px-4 py-3 text-sm text-[var(--color-muted)]">
+        <p role="status" className="rounded-2xl border border-[var(--dark-line)] bg-[var(--dark2)] px-4 py-3 text-sm text-[var(--paper)]/70">
           {statusText}
         </p>
       )}
@@ -253,45 +291,99 @@ export function AgentTranscript({
   );
 }
 
-/** Sticky command bar. Typing stays possible while the agent answers; sending waits until it is done. */
+/** Composer bar at the foot of the assistant sidebar. Typing stays possible while the agent answers; sending waits until it is done. */
 export function AgentComposer({
   onSend,
   isSearching = false,
-  placeholder = "Search products or ask the agent…",
+  placeholder = "Ask about anything on the shelves",
+  className,
 }: {
-  onSend: (message: string) => void;
+  onSend: (message: string, imageDataUrl?: string) => void;
   isSearching?: boolean;
   placeholder?: string;
+  className?: string;
+  /** DOM id of the main results area; big-widget summary chips scroll here. */
+  resultsAnchorId?: string;
 }) {
   const [draft, setDraft] = useState("");
+  // Attached photo for vision flows (image search / product-draft suggestion).
+  // Kept as a data-URL so it can ride along in the JSON /sse body.
+  const [image, setImage] = useState<{ dataUrl: string; preview: string; name: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const onPickImage = (e: ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    if (!f.type.startsWith("image/")) return;
+    if (f.size > 10 * 1024 * 1024) return; // gateway caps at 10MB
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      setImage({ dataUrl, preview: dataUrl, name: f.name });
+    };
+    reader.readAsDataURL(f);
+  };
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmed = draft.trim();
-    if (!trimmed || isSearching) return;
-    onSend(trimmed);
+    if ((!trimmed && !image) || isSearching) return;
+    onSend(trimmed || "What is this?", image?.dataUrl);
     setDraft("");
+    setImage(null);
   };
 
   return (
-    <form onSubmit={submit} className="sticky bottom-4 z-30 mx-auto mt-8 w-full max-w-3xl">
-      <div className="flex items-center gap-2 rounded-2xl border border-[var(--color-border)] bg-white p-2 pl-4 shadow-[var(--shadow-lg)] focus-within:ring-2 focus-within:ring-[var(--color-primary)]">
-        <Sparkles size={18} className="shrink-0 text-[var(--color-agent)]" />
+    <form onSubmit={submit} className={"border-t border-[var(--dark-line)] p-3.5 " + (className ?? "")}>
+      {image && (
+        <div className="mb-2 flex items-center gap-2 rounded-xl border border-[var(--dark-line)] bg-[var(--dark2)] px-3 py-2">
+          <img src={image.preview} alt={image.name} className="h-10 w-10 rounded-lg object-cover" />
+          <span className="min-w-0 flex-1 truncate text-xs text-[var(--paper)]/70">{image.name}</span>
+          <button
+            type="button"
+            aria-label="Remove photo"
+            onClick={() => setImage(null)}
+            className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--paper)]/70 hover:bg-white/10"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+      <div className="flex items-center gap-2">
         <input
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder={isSearching ? "The agent is responding…" : placeholder}
-          aria-label="Ask the shopping agent"
-          className="min-w-0 flex-1 bg-transparent py-2 text-base outline-none placeholder:text-[var(--color-muted)]"
+          aria-label="Message the assistant"
+          className="min-w-0 flex-1 rounded-full border border-[var(--dark-line)] bg-[var(--dark2)] px-4 py-3 text-[15px] text-[var(--paper)] outline-none placeholder:text-[#8d929c] focus:border-[var(--accent)]"
+        />
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          className="sr-only"
+          onChange={onPickImage}
+          aria-label="Attach a photo"
         />
         <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={isSearching}
+          aria-label="Attach a photo for image search or product suggestion"
+          title="Attach a photo (image search / product suggestion)"
+          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--dark-line)] text-[var(--paper)]/70 hover:bg-white/10 disabled:opacity-40"
+        >
+          <ImagePlus size={16} />
+        </button>
+        <button
           type="submit"
-          disabled={!draft.trim() || isSearching}
-          className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+          disabled={(!draft.trim() && !image) || isSearching}
+          className="inline-flex h-10 shrink-0 items-center gap-2 rounded-full bg-[var(--accent)] px-4 text-sm font-bold text-[var(--ink)] hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           {isSearching ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
-          <span className="hidden sm:inline">{isSearching ? "Responding" : "Ask"}</span>
+          <span className="hidden sm:inline">{isSearching ? "Sending" : "Send"}</span>
         </button>
       </div>
     </form>

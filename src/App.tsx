@@ -3,28 +3,27 @@
 import {
   useState,
   useEffect,
+  useMemo,
   useRef,
   type ComponentProps,
 } from "react";
 import {
     BookOpen,
-    Store,
+  LayoutDashboard,
   LogIn,
   LogOut,
   Package,
-  LayoutDashboard,
   ShoppingBag,
+  Store,
 } from "lucide-react";
 import { useAuth } from "./context/AuthContext";
 
 import { ProductGrid, ProductGridSkeleton } from "./components/catalog/ProductGrid";
 import {
-  CATALOG_PRODUCT_SECTIONS,
-  groupCatalogProducts,
   toUiProduct,
   type CatalogProduct,
 } from "./components/catalog/catalogProductUtils";
-import { ProductCard } from "./components/catalog/ProductCard";
+import { ProductCard, productImages } from "./components/catalog/ProductCard";
 import { ProductDetail } from "./components/catalog/ProductDetail";
 import { ShareLinkCard } from "./components/catalog/ShareLinkCard";
 import { ExternalStoreResults } from "./components/catalog/ExternalStoreResults";
@@ -42,17 +41,23 @@ import { PaymentSelection } from "./components/orders/PaymentSelection";
 import { OrderSuccess } from "./components/orders/OrderSuccess";
 import { MerchantBalanceCard } from "./components/merchant/MerchantBalanceCard";
 import { LedgerTable } from "./components/merchant/LedgerTable";
+import {
+  ProductDraftSuggestion,
+  type ProductDraftSuggestionProps,
+} from "./components/merchant/product/ProductDraftSuggestion";
 import { FulfillmentTracker } from "./components/fulfillment/FulfillmentTracker";
 import { ConfirmationDialog } from "./components/system/ConfirmationDialog";
 import { SignInPrompt } from "./components/system/SignInPrompt";
 import { ErrorMessage } from "./components/system/ErrorMessage";
-import { AgentTranscript, AgentComposer } from "./components/system/AgentChatPanel";
+import { AgentTranscript, AgentComposer, AgentAvatar } from "./components/system/AgentChatPanel";
 
 import type { Product } from "./components/catalog/ProductCard";
 import type {
   CartState,
+  SortKey,
   ProductGridDirectiveProps,
   ProductDetailDirectiveProps,
+  ProductDetailExtras,
   PaymentSelectionDirectiveProps,
   OrderDetailDirectiveProps,
   OrderSuccessDirectiveProps,
@@ -436,6 +441,32 @@ function RenderDirective({
         />
       );
   }
+  if (directive.component === "ProductDraftSuggestion") {
+    // The gateway sends the draft at the top level ({ status, suggestion, image_caption })
+    // while WhatsApp-style payloads wrap it as { draft: {...} }. Handle both.
+    const raw = props as Record<string, unknown>;
+    const draft =
+      (raw.draft && typeof raw.draft === "object"
+        ? (raw.draft as Record<string, unknown>)
+        : raw) as unknown as {
+        suggestion?: ProductDraftSuggestionProps;
+        image_caption?: string;
+        status?: string;
+      };
+    const s =
+      draft.suggestion ??
+      (Object.keys(draft).some((k) => k !== "suggestion" && k !== "status" && k !== "image_caption")
+        ? (draft as unknown as ProductDraftSuggestionProps)
+        : {});
+    return (
+      <ProductDraftSuggestion
+        {...s}
+        image_caption={s.image_caption ?? draft.image_caption}
+        onApprove={() => onAction?.("approve_draft", draft)}
+        onEdit={(field, value) => onAction?.("edit_draft", { field, value, draft })}
+      />
+    );
+  }
   if (directive.component === "ErrorMessage") {
     const err = props as unknown as ComponentProps<typeof ErrorMessage>;
     return <ErrorMessage {...err} />;
@@ -506,6 +537,14 @@ export default function App() {
   const paymentIdempotencyKey = useRef<{ orderId: string; key: string } | null>(null);
   const [checkoutSubmitting, setCheckoutSubmitting] = useState(false);
   const [digitalLibraryOpen, setDigitalLibraryOpen] = useState(false);
+
+  // Redesign shelf controls: hero search filters live; header nav + chips set the category.
+  const [shelfQuery, setShelfQuery] = useState("");
+  const [shelfCategory, setShelfCategory] = useState<string | null>(null);
+  const [shelfSort, setShelfSort] = useState<SortKey>("relevance");
+  // Product detail dialog + shopping bag drawer (redesign.html dialogs).
+  const [viewed, setViewed] = useState<{ product: Product & ProductDetailExtras; related: Product[] } | null>(null);
+  const [bagOpen, setBagOpen] = useState(false);
   const [confirmationDialog, setConfirmationDialog] = useState<{ title: string; message: string; onConfirm: () => void } | null>(null);
 
   useEffect(() => {
@@ -687,10 +726,10 @@ export default function App() {
       id, role: "agent", timestamp: new Date(), ...msg,
     } as CanvasMessage]);
   }
-  function addUserMessage(content: string) {
+  function addUserMessage(content: string, imageUrl?: string) {
     const id = String(++chatIdRef.current);
     setChatMessages((prev) =>
-      [...prev, { id, role: "user", content, timestamp: new Date() }],
+      [...prev, { id, role: "user", content, imageUrl, timestamp: new Date() }],
     );
   }
 
@@ -843,9 +882,65 @@ export default function App() {
     };
   }, [checkoutPending?.order_id, checkoutPending?.currency, checkoutPending?.fulfillment]);
 
-  const browseProductGroups = groupCatalogProducts(browseProducts);
-
   useEffect(() => { loadProducts(); }, []);
+
+  // Header nav categories: the most common catalog categories (redesign.html nav).
+  const shelfCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of browseProducts) {
+      if (p.category_name) counts.set(p.category_name, (counts.get(p.category_name) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([name]) => name);
+  }, [browseProducts]);
+
+  // Latest cart the agent posted — drives the bag drawer and its badge.
+  const latestCartProps = [...chatMessages]
+    .reverse()
+    .find((m) => m.directive?.component === "CartSummary")?.directive?.props as CartSummaryProps | undefined;
+
+  // Latest "big" agent result (grid / detail / cart / orders) — rendered once,
+  // full-width, in the main column at #shelf-results (never inside the chat).
+  const RESULT_WIDGETS = new Set([
+    "ProductGrid",
+    "ProductCard",
+    "ProductDetail",
+    "CategoryList",
+    "CartSummary",
+    "OrderList",
+    "OrderDetail",
+    "ExternalStoreResults",
+  ]);
+  const latestResult = [...chatMessages]
+    .reverse()
+    .find((m) => m.directive && RESULT_WIDGETS.has(m.directive.component));
+
+  // An agent-emitted ProductDetail opens the same dialog as a card click.
+  const agentDetailMessage =
+    latestResult?.directive?.component === "ProductDetail" ? latestResult : null;
+  const agentDetailDirective = agentDetailMessage?.directive;
+
+  // Bag row thumbnails, when the catalog has an image for the product.
+  const bagImages = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const p of [...browseProducts, ...(viewed ? [viewed.product] : [])]) {
+      const src = productImages(p)[0];
+      if (src) map[p.id] = src;
+    }
+    return map;
+  }, [browseProducts, viewed]);
+
+  // Escape closes the detail / bag dialogs.
+  useEffect(() => {
+    if (!viewed && !bagOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setViewed(null);
+        setBagOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [viewed, bagOpen]);
 
   // ---- Turn handling -------------------------------------------------
   // A turn = one user message and the agent's whole answer. Within a turn:
@@ -1080,7 +1175,7 @@ export default function App() {
   function sendToAgent(
     text: string,
     confirmedToken?: string,
-    opts?: { cart?: boolean; addedProductId?: string },
+    opts?: { cart?: boolean; addedProductId?: string; imageDataUrl?: string },
   ) {
     if (busyRef.current) return; // locked while the agent is responding
     if (!agentGateway.isConnected()) {
@@ -1099,8 +1194,8 @@ export default function App() {
     setPendingKinds([]);
     setStatusText(null);
     setSearching(true);
-    addUserMessage(text);
-    void agentGateway.sendMessage(text, confirmedToken);
+    addUserMessage(text, opts?.imageDataUrl);
+    void agentGateway.sendMessage(text, confirmedToken, opts?.imageDataUrl);
   }
 
   useEffect(() => {
@@ -1113,9 +1208,9 @@ export default function App() {
     sendToAgent(resumeMessage);
   }, [authLoading, isAuthenticated]);
 
-  function handleChatSubmit(q: string) {
+  function handleChatSubmit(q: string, imageDataUrl?: string) {
     const trimmed = q.trim();
-    if (trimmed) sendToAgent(trimmed);
+    if (trimmed || imageDataUrl) sendToAgent(trimmed || "What is this?", undefined, { imageDataUrl });
   }
 
   function handleClear() {
@@ -1174,16 +1269,8 @@ export default function App() {
             x.merchant_id === p.merchant_id),
       )
       .slice(0, 4);
-    pushChat({
-      role: "agent",
-      directive: {
-        type: "ui_directive",
-        version: 1,
-        component: "ProductDetail",
-        props: { ...p, related } as unknown as Record<string, unknown>,
-        correlation_id: `local-${chatIdRef.current + 1}`,
-      } as UiDirective,
-    });
+    // Redesign: product detail opens as a dialog instead of an inline transcript card.
+    setViewed({ product: p as Product & ProductDetailExtras, related });
   }
 
   async function handleAddToCart(p: Product, quantity = 1) {
@@ -1277,10 +1364,8 @@ export default function App() {
   }
 
   function scrollToResults() {
-    const grids = chatMessages.filter((m) => m.directive?.component === "ProductGrid");
-    const last = grids[grids.length - 1];
     document
-      .getElementById(last ? `msg-${last.id}` : "browse")
+      .getElementById("shelf-results")
       ?.scrollIntoView({ block: "start" });
   }
 
@@ -1581,179 +1666,273 @@ export default function App() {
         window.sessionStorage.setItem("mp_agent_resume_message", data);
       }
       window.location.href = "/auth?returnTo=%2F";
+    } else if (action === "approve_draft") {
+      // Merchant approved the vision-suggested product draft — replay through the
+      // agent with a structured instruction (same as WhatsApp "approve").
+      const d = data as { suggestion?: Record<string, unknown> } | undefined;
+      const s = d?.suggestion ?? {};
+      const instruction =
+        "Create this product from my approved draft: " +
+        `title=${s.title ?? ""}; description=${s.description ?? ""}; ` +
+        `category_name=${s.category_name ?? ""}; ` +
+        `fulfillment_type=${s.fulfillment_type ?? "physical"}; ` +
+        `price_minor=${s.suggested_price_minor ?? 0}; currency=${s.currency ?? "NGN"}. ` +
+        "Then attach the photo I sent earlier as the product image.";
+      sendToAgent(instruction);
+    } else if (action === "edit_draft") {
+      // Merchant edited a draft field — ask the agent to update the draft.
+      const d = data as { field?: string; value?: string } | undefined;
+      if (d?.field && d?.value) {
+        sendToAgent(`edit draft ${d.field} ${d.value}`);
+      }
     }
   }
 
   return (
-    <div className="min-h-screen bg-[var(--color-bg)] text-[var(--color-foreground)]">
-      {/* Header: brand + nav (no duplicate search bar) */}
-      <header className="sticky top-0 z-20 bg-white/90 backdrop-blur border-b border-[var(--color-border)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center gap-2 sm:gap-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[var(--color-primary)] flex items-center justify-center">
-              <Store size={16} className="text-white" />
-            </div>
-            <a href="/" className="font-[var(--font-display)] text-xl font-semibold">
-              MARKTO
-            </a>
-            <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--color-agent)]/20 text-[var(--color-agent)] font-semibold uppercase tracking-wide">
-              AI
-            </span>
-          </div>
-          {/* <a
-            href="/landing"
-            className="text-xs text-[var(--color-muted)] hover:text-[var(--color-foreground)] transition-colors"
-          >
-            Marketing site
-          </a> */}
-          <nav className="ml-auto flex items-center gap-3">
-            <span className="flex items-center gap-1.5 text-xs text-[var(--color-muted)]">
-              <span
-                className={
-                  "w-2 h-2 rounded-full " +
-                                    (agentConnected ? "bg-green-400" : "bg-red-400")
-                }
-            />
-              <span className="hidden sm:inline">
-                Agent {agentConnected ? "online" : "offline"}
-              </span>
-            </span>
+    <div className="min-h-screen bg-[var(--paper)] text-[var(--ink)]">
+      {/* Header: redesign.html sticky top bar — brand, nav, sell, bag */}
+      <header className="sticky top-0 z-20 bg-[var(--paper)]/95 backdrop-blur border-b border-[var(--line)]">
+        <div className="max-w-7xl mx-auto px-5 sm:px-8 h-[68px] flex items-center gap-8">
+          <a href="/" aria-label="markto AI home" className="flex items-start gap-0.5">
+            <span className="font-[var(--font-serif)] text-[26px] font-bold tracking-[-0.02em] text-[var(--ink)]">markto</span>
+            <sup className="font-[var(--font-sans)] text-[10px] font-bold tracking-[0.08em] text-[var(--accent)] mt-1">AI</sup>
+          </a>
+          <nav className="hidden lg:flex items-center gap-6 text-[15px] font-medium" aria-label="Main">
+            <a href="#shelves" className="text-[var(--ink)]/80 hover:text-[var(--ink)] hover:underline">Browse</a>
+            {shelfCategories.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => {
+                  setShelfCategory(shelfCategory === c ? null : c);
+                  document.getElementById("shelves")?.scrollIntoView({ block: "start" });
+                }}
+                className={"text-[var(--ink)]/80 hover:text-[var(--ink)] hover:underline " + (shelfCategory === c ? "underline font-semibold" : "")}
+              >
+                {c}
+              </button>
+            ))}
+          </nav>
+          <div className="ml-auto flex items-center gap-3">
+            {isAuthenticated && (user?.role === "merchant_owner" || user?.role === "merchant_staff") ? (
+              <a href="/merchant/dashboard" className="hidden md:inline-block rounded-full border border-[var(--ink)] px-[18px] py-2.5 text-sm font-semibold text-[var(--ink)] hover:bg-[var(--ink)] hover:text-[var(--paper)]">
+                Sell on markto
+              </a>
+            ) : (
+              <a href="/auth" className="hidden md:inline-block rounded-full border border-[var(--ink)] px-[18px] py-2.5 text-sm font-semibold text-[var(--ink)] hover:bg-[var(--ink)] hover:text-[var(--paper)]">
+                Sell on markto
+              </a>
+            )}
             <button
               type="button"
-              onClick={() => sendToAgent("Show my cart", undefined, { cart: true })}
-              disabled={searching}
-              aria-label={`Cart, ${cartCount ?? 0} items`}
-              className="flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium hover:bg-slate-100 disabled:opacity-50"
+              onClick={() => setBagOpen(true)}
+              aria-label={`Bag, ${cartCount ?? 0} items`}
+              className="relative flex h-10 items-center gap-1.5 rounded-full border border-[var(--ink)] px-4 text-sm font-semibold text-[var(--ink)] hover:bg-[var(--ink)] hover:text-[var(--paper)]"
             >
-              <ShoppingBag size={18} />
-              <span className="hidden sm:inline">Cart</span>
+              <ShoppingBag size={16} />
+              <span className="hidden sm:inline">Bag</span>
               {cartCount !== null && (
-                <span className="min-w-[20px] rounded-full bg-[var(--color-primary)] px-1.5 text-center text-[11px] font-semibold leading-5 text-white">
+                <span className="absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--accent)] px-1.5 text-[12px] font-bold text-[var(--ink)]">
                   {cartCount}
                 </span>
               )}
             </button>
-            {isAuthenticated && user?.role === "buyer" && (
-              <button
-                type="button"
-                onClick={() => setDigitalLibraryOpen(true)}
-                className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-foreground)] hover:text-[var(--color-primary)]"
-              >
-                <BookOpen size={14} />
-                <span className="hidden sm:inline">My library</span>
-              </button>
-            )}
-            {isAuthenticated && (user?.role === "merchant_owner" || user?.role === "merchant_staff") && (
-              <a
-                href="/merchant/dashboard"
-                aria-label="Merchant Dashboard"
-                className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-foreground)] hover:text-[var(--color-primary)] transition-colors"
-              >
-                <LayoutDashboard size={14} />
-                <span className="hidden sm:inline">Merchant Dashboard</span>
-              </a>
-            )}
-            {isAuthenticated ? (
-              <button
-                onClick={() => logout().catch(() => {})}
-                className="flex items-center gap-1.5 text-xs text-[var(--color-foreground)] hover:text-[var(--color-primary)]"
-              >
-                <LogOut size={14} />{" "}
-                <span className="max-w-[90px] truncate">{user?.first_name ?? "Account"}</span>
-              </button>
-            ) : (
-              <a
-                href="/auth"
-                className="flex items-center gap-1.5 text-xs font-medium text-[var(--color-primary)] hover:underline"
-              >
-                <LogIn size={14} /> Sign in
-              </a>
-            )}
-          </nav>
+          </div>
         </div>
-
+        {/* Secondary row: signed-in user menu on one line (no agent dot — that lives in the chat sidebar) */}
+        <div className="max-w-7xl mx-auto px-5 sm:px-8 pb-2 flex items-center gap-2">
+          {isAuthenticated && user?.role === "buyer" && (
+            <button
+              type="button"
+              onClick={() => setDigitalLibraryOpen(true)}
+              aria-label="My library"
+              className="flex items-center gap-1.5 rounded-full border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--ph)] hover:text-[var(--ink)]"
+            >
+              <BookOpen size={12} />
+              <span>My library</span>
+            </button>
+          )}
+          {isAuthenticated && (user?.role === "merchant_owner" || user?.role === "merchant_staff") && (
+            <a
+              href="/merchant/dashboard"
+              aria-label="Merchant Dashboard"
+              className="flex items-center gap-1.5 rounded-full border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--ph)] hover:text-[var(--ink)]"
+            >
+              <LayoutDashboard size={12} />
+              <span>Dashboard</span>
+            </a>
+          )}
+          {isAuthenticated ? (
+            <button
+              onClick={() => logout().catch(() => {})}
+              aria-label="Sign out"
+              className="flex items-center gap-1.5 rounded-full border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--ph)] hover:text-[var(--ink)]"
+            >
+              <LogOut size={14} />
+            </button>
+          ) : (
+            <a
+              href="/auth"
+              aria-label="Sign in"
+              className="flex items-center gap-1.5 rounded-full border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--ph)] hover:text-[var(--ink)]"
+            >
+              <LogIn size={14} /> Sign in
+            </a>
+          )}
+        </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-8">
-        <AgentTranscript
-          messages={chatMessages}
-          starters={STARTER_PROMPTS}
-          onSend={handleChatSubmit}
-          onClear={handleClear}
-          isSearching={searching}
-          statusText={statusText}
-          pendingKinds={pendingKinds}
-          renderDirective={(d, meta) => (
-          <RenderDirective directive={d} onAction={handleAction} cartState={cartState} readOnly={!meta.isLatest} currentOrderId={checkoutPending?.order_id} />
-          )}
-        />
+      {/* ── Hero: "Shop by asking." + live-filter search (redesign.html) ── */}
+      <section className="py-14 pb-10">
+        <div className="max-w-7xl mx-auto px-5 sm:px-8">
+          <h1 className="font-[var(--font-serif)] font-semibold text-[clamp(48px,7vw,88px)] leading-[0.96] tracking-[-0.03em] m-0 mb-5 max-w-[12ch] text-[var(--ink)]">
+            Shop by <em className="italic font-medium">asking.</em>
+          </h1>
+          <p className="text-[19px] text-[var(--ink-muted)] max-w-[52ch] mb-7">
+                  markto is a marketplace of independent sellers. Describe what you need in plain English, and the assistant will narrow the shelves to match.
+                </p>
+                <form
+                  role="search"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const q = shelfQuery.trim();
+                    if (q) handleChatSubmit(q);
+                  }}
+                  className="flex items-center gap-3 bg-[var(--card)] border border-[var(--line)] rounded-full py-2 pl-[22px] pr-2 max-w-[680px] shadow-[0_1px_0_rgba(22,24,29,0.04)] focus-within:border-[var(--ink)]"
+                >
+                  <label className="sr-only" htmlFor="q">Search markto</label>
+                  <input
+                    id="q"
+                    type="search"
+                    autoComplete="off"
+                    placeholder="Try “leather bag under 100k” or “plants for a small flat”"
+                    value={shelfQuery}
+                    onChange={(e) => setShelfQuery(e.target.value)}
+                    className="flex-1 min-w-0 border-0 outline-none bg-transparent text-[17px] py-2.5 placeholder:text-[#7a7e87] text-[var(--ink)]"
+            />
+            <button
+                    type="submit"
+                    className="shrink-0 border-0 rounded-full bg-[var(--ink)] text-[var(--paper)] px-5 py-3 font-semibold text-[15px] hover:bg-[#2c2f38]"
+            >
+                    Ask
+            </button>
+                </form>
+                <p className="mt-3.5 text-sm text-[var(--ink-muted)]">
+                  Typing filters the shelves as you go. Press Ask to send it to the assistant.
+                </p>
+        </div>
+            </section>
 
-        <section
-          id="browse"
-          {...(searching ? ({ inert: "" } as Record<string, string>) : {})}
-          className={"mt-10 scroll-mt-20 transition-opacity duration-200 " + (searching ? "opacity-70" : "")}
-        >
-          <div className="mb-4">
-            <h2 className="text-xl font-semibold">Browse products</h2>
-            <p className="text-sm text-[var(--color-muted)]">
-              Showing up to 20 newest products, grouped by type.
-            </p>
-          </div>
-          {browseLoading ? (
-            <ProductGridSkeleton count={10} />
-          ) : browseError ? (
-            <div className="flex items-center gap-3 rounded-2xl border border-dashed border-[var(--color-border)] bg-white p-6 text-sm text-[var(--color-muted)]">
-              <Package size={18} />
-              <span>{browseError}</span>
-              <button
-                onClick={loadProducts}
-                className="h-9 rounded-lg bg-[var(--color-primary)] px-4 font-medium text-white hover:bg-[var(--color-primary-hover)]"
-              >
-                Try again
-              </button>
-            </div>
-          ) : (
-            browseProducts.length === 0 ? (
-              <ProductGrid products={[]} />
-            ) : (
-              <div className="space-y-10">
-                {CATALOG_PRODUCT_SECTIONS.map(({ type, title }) => {
-                  const products = browseProductGroups[type];
-                  if (products.length === 0) return null;
-                  return (
-                    <section key={type} aria-labelledby={`browse-${type}-heading`}>
-                      <h3 id={`browse-${type}-heading`} className="mb-4 text-lg font-semibold">
-                        {title}
-                      </h3>
-                      <ProductGrid
-                        products={products}
-                        cartState={cartState}
-                        onView={handleViewProduct}
-                        onAddToCart={(p) => handleAddToCart(p)}
-                      />
-                    </section>
-                  );
-                })}
+            <main className="mx-auto max-w-7xl px-5 sm:px-8 pb-[72px]">
+              <div className="grid gap-10 items-start lg:grid-cols-[372px_minmax(0,1fr)]">
+                {/* ── Assistant sidebar (dark card) ── */}
+                <aside
+                  aria-label="markto assistant"
+                  className="flex h-[560px] flex-col overflow-hidden rounded-[var(--radius-panel)] bg-[var(--dark)] text-[var(--paper)] min-h-[480px] lg:sticky lg:top-[92px] lg:h-[min(700px,calc(100vh-116px))]"
+                >
+                  <div className="flex items-center gap-3 px-5 py-[18px] border-b border-[var(--dark-line)]">
+                    <AgentAvatar />
+                    <div>
+                      <div className="font-semibold text-base">markto assistant</div>
+                      <div className="flex items-center gap-1.5 text-[13px] text-[#b9bdc6]">
+                        <span className={"w-[7px] h-[7px] rounded-full " + (agentConnected ? "bg-[#5fd39a]" : "bg-red-400")} />
+                        Here to help you browse
+                      </div>
+                    </div>
+                    <span className="ml-auto flex items-center gap-1.5 text-xs text-[var(--paper)]/60">
+                      <span className="hidden sm:inline">Agent {agentConnected ? "online" : "offline"}</span>
+                    </span>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto px-5 py-5">
+                    <AgentTranscript
+                      messages={chatMessages}
+                      starters={STARTER_PROMPTS}
+                      onSend={handleChatSubmit}
+                      onClear={handleClear}
+                      isSearching={searching}
+                      statusText={statusText}
+                      pendingKinds={pendingKinds}
+                      renderDirective={(d, meta) => (
+                        <RenderDirective directive={d} onAction={handleAction} cartState={cartState} readOnly={!meta.isLatest} currentOrderId={checkoutPending?.order_id} />
+                      )}
+                      resultsAnchorId="shelf-results"
+                      className=""
+                    />
+                  </div>
+
+                  <AgentComposer
+                    placeholder="Ask about anything on the shelves"
+                    onSend={handleChatSubmit}
+                    isSearching={searching}
+                  />
+                </aside>
+
+                {/* ── Main column: agent results on top, shelves below ── */}
+                <section
+                  id="shelves"
+                  aria-labelledby="shelfTitle"
+                  className="scroll-mt-20 min-w-0 space-y-10"
+                >
+                  {/* Latest agent result, rendered once at full width */}
+                  <div
+                    id="shelf-results"
+                    {...(searching ? ({ inert: "" } as Record<string, string>) : {})}
+                    className={"scroll-mt-24 transition-opacity duration-200 " + (searching ? "opacity-70" : "")}
+                  >
+                    {latestResult?.directive && latestResult.directive.component !== "ProductDetail" && (
+                      <div className="mp-reveal">
+                        <RenderDirective
+                          directive={latestResult.directive}
+                          onAction={handleAction}
+                          cartState={cartState}
+                          readOnly={false}
+                          currentOrderId={checkoutPending?.order_id}
+                        />
+                      </div>
+                    )}
+                    {searching && pendingKinds.length > 0 && !latestResult && (
+                      <ProductGridSkeleton count={5} />
+                    )}
+                  </div>
+
+                  {browseLoading ? (
+                    <ProductGridSkeleton count={10} />
+                  ) : browseError ? (
+                    <div className="flex items-center gap-3 rounded-[var(--radius-card)] border border-dashed border-[#c9c2b5] bg-[var(--card)] p-6 text-sm text-[var(--ink-muted)]">
+                      <Package size={18} />
+                      <span>{browseError}</span>
+                      <button
+                        onClick={loadProducts}
+                        className="h-9 rounded-full bg-[var(--ink)] px-4 font-medium text-[var(--paper)] hover:bg-[#2c2f38]"
+                      >
+                        Try again
+                      </button>
               </div>
-            )
-          )}
-        </section>
-
-        <AgentComposer
-          placeholder="Search products or ask the agent…"
-          onSend={handleChatSubmit}
-          isSearching={searching}
-        />
+                  ) : (
+                    <ProductGrid
+                      products={browseProducts}
+                      title="The shelves"
+                      filterText={shelfQuery}
+                      category={shelfCategory ?? undefined}
+                      sort={shelfSort}
+                      cartState={cartState}
+                      onView={handleViewProduct}
+                      onAddToCart={(p) => handleAddToCart(p)}
+                      onCategoryChange={setShelfCategory}
+                      onSortChange={setShelfSort}
+                      onClearFilters={() => setShelfQuery("")}
+                    />
+                  )}
+                </section>
+              </div>
       </main>
 
-      <footer className="max-w-7xl mx-auto px-5 sm:px-8 py-6 border-t border-[var(--color-border)] text-center text-xs text-[var(--color-muted)]">
-        <span>&copy; {new Date().getFullYear()} Markto. </span>
-        <a
-          href="/landing"
-          className="underline hover:text-[var(--color-foreground)]"
-        >
-          Marketing site
-        </a>
+      <footer className="border-t border-[var(--line)] py-6 text-sm text-[var(--ink-muted)]">
+        <div className="max-w-7xl mx-auto px-5 sm:px-8 flex justify-between gap-4 flex-wrap">
+          <span>markto AI · Prototype marketplace</span>
+          <span>Prices in Naira (₦)</span>
+        </div>
       </footer>
 
       {/* ── Agent checkout payment panel ── */}
@@ -1924,6 +2103,124 @@ export default function App() {
 
       {digitalLibraryOpen && (
         <DigitalLibrary onClose={() => setDigitalLibraryOpen(false)} />
+      )}
+
+      {/* ── Product detail dialog (2-column, redesign.html) ──
+          Opens both for card clicks (`viewed`) and agent-emitted
+          ProductDetail directives (`agentDetail`). */}
+      {(() => {
+        const detail =
+          viewed != null
+            ? { product: viewed.product, related: viewed.related, onClose: () => setViewed(null) }
+            : agentDetailDirective
+              ? {
+                  product: agentDetailDirective.props as unknown as Product & ProductDetailExtras,
+                  related: asProducts((agentDetailDirective.props as unknown as ProductDetailDirectiveProps).related),
+                  onClose: () =>
+                    setChatMessages((msgs) =>
+                      msgs.filter((m) => m !== agentDetailMessage),
+                    ),
+                }
+              : null;
+        if (!detail) return null;
+        return (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(22,24,29,0.55)] backdrop-blur-sm p-4"
+          onClick={detail.onClose}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="detailName"
+            className="relative w-full max-w-[780px] overflow-hidden rounded-[var(--radius-panel)] bg-[var(--card)] text-[var(--ink)] shadow-[0_30px_80px_rgba(0,0,0,0.3)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={detail.onClose}
+              aria-label="Close"
+              className="absolute right-3.5 top-3.5 z-10 flex h-10 w-10 items-center justify-center rounded-full border-0 bg-white/90 text-xl leading-none text-[var(--ink)] hover:bg-white"
+            >
+              ×
+            </button>
+            <div className="max-h-[90vh] overflow-y-auto">
+              <ProductDetail
+                product={detail.product}
+                related={detail.related}
+                cartState={cartState?.[detail.product.id]}
+                onBack={detail.onClose}
+                onAddToCart={(p, qty) => {
+                  void handleAddToCart(p, qty);
+                  detail.onClose();
+                }}
+                onView={(p) => handleViewProduct(p)}
+                onSuggest={(text) => {
+                  detail.onClose();
+                  sendToAgent(text);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+        );
+      })()}
+
+      {/* ── Shopping bag drawer (redesign.html bag dialog) ── */}
+      {bagOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(22,24,29,0.55)] backdrop-blur-sm p-4"
+          onClick={() => setBagOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bagTitle"
+            className="w-full max-w-[460px] rounded-[var(--radius-panel)] bg-[var(--card)] text-[var(--ink)] shadow-[0_30px_80px_rgba(0,0,0,0.3)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {latestCartProps ? (
+              <CartSummary
+                {...latestCartProps}
+                onClose={() => setBagOpen(false)}
+                onCheckout={() => {
+                  setBagOpen(false);
+                  void handleAgentCheckout();
+                }}
+                onUpdateItems={(changes) => handleCartUpdate(changes)}
+                onEmptyCart={() => sendToAgent("Clear my cart", undefined, { cart: true })}
+                images={bagImages}
+              />
+            ) : (
+              <div className="p-6">
+                <div className="flex items-center justify-between border-b border-[var(--line)] pb-4">
+                  <h3 id="bagTitle" className="font-[var(--font-serif)] text-[28px] font-semibold">Your bag</h3>
+                  <button
+                    type="button"
+                    onClick={() => setBagOpen(false)}
+                    aria-label="Close bag"
+                    className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--line)] text-lg leading-none"
+                  >
+                    ×
+                  </button>
+                </div>
+                <p className="py-6 text-center text-sm text-[var(--ink-muted)]">Empty bag</p>
+                <div className="flex flex-col gap-2.5 border-t border-[var(--line)] pt-4">
+                  <div className="flex justify-between text-base">
+                    <span className="text-[var(--ink-muted)]">Total</span>
+                    <strong className="text-xl font-bold">₦0</strong>
+                  </div>
+                  <button
+                    type="button"
+                    disabled
+                    className="h-12 w-full rounded-full bg-[var(--ink)] font-semibold text-[var(--paper)] opacity-40"
+                  >
+                    Checkout
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* ── Confirmation dialog overlay ──

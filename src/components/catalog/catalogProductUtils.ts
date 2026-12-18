@@ -1,5 +1,6 @@
 import type { Product } from "./ProductCard";
 import type { Product as BackendProduct } from "@/lib/api/client";
+import { cleanLabel } from "./format";
 
 export type CatalogProduct = Product & {
   description?: string;
@@ -59,6 +60,28 @@ export function toUiProduct(product: BackendProduct): CatalogProduct {
     inventory_policy: inventoryPolicy,
     quantity_available: quantityAvailable,
   };
+}
+
+/**
+ * Live shelf filtering ("typing filters the shelves as you go"): a
+ * case-insensitive match across name, category, merchant label and
+ * description. An empty query returns the list untouched.
+ */
+export function filterCatalogProducts<T extends Product>(products: T[], query: string): T[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return products;
+  return products.filter((p) => {
+    const haystack = [
+      p.name,
+      p.category_name,
+      cleanLabel(p.merchant_name),
+      (p as CatalogProduct).description,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return q.split(/\s+/).every((word) => haystack.includes(word));
+  });
 }
 
 export function groupCatalogProducts(products: CatalogProduct[]) {

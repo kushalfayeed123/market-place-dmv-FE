@@ -25,6 +25,7 @@ export type ComponentName =
   | "FulfillmentTracker"
   | "ShareLink"
   | "ExternalStoreResults"
+  | "ProductDraftSuggestion"
   | "SignInPrompt"
   | "ErrorMessage";
 
@@ -42,6 +43,8 @@ export interface CanvasMessage {
   id: string;
   role: "user" | "agent";
   content: string;
+  /** Attached photo (data-URL) the user sent with this message, if any. */
+  imageUrl?: string;
   directive?: UiDirective;
   timestamp: Date;
 }

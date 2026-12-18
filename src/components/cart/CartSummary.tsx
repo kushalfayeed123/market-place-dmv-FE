@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, CreditCard, Minus, Plus, ShoppingBag, Trash2, Undo2 } from "lucide-react";
+import { CheckCircle2, CreditCard, Minus, Plus, Trash2, Undo2 } from "lucide-react";
 import { formatMoney } from "../catalog/format";
 
 export interface CartItem {
@@ -40,6 +40,11 @@ export interface CartSummaryProps {
   readOnly?: boolean;
   onCheckout?: () => void;
   onUpdateItems?: (changes: CartChange[]) => void;
+  /** Bag drawer (dialog) presentation: close button + empty-bag action. */
+  onClose?: () => void;
+  onEmptyCart?: () => void;
+  /** product_id -> image URL, used for the bag row thumbnails when available. */
+  images?: Record<string, string>;
 }
 
 const HARD_MAX = 99;
@@ -55,6 +60,9 @@ export function CartSummary({
   readOnly,
   onCheckout,
   onUpdateItems,
+  onClose,
+  onEmptyCart,
+  images,
 }: CartSummaryProps) {
   // Drafts only hold lines the shopper changed; they reset whenever the server cart changes.
   const serverKey = items.map((i) => `${i.variant_id}:${i.quantity}`).join("|");
@@ -62,18 +70,7 @@ export function CartSummary({
   useEffect(() => setDrafts({}), [serverKey]);
 
   const currency = subtotal.currency;
-
-  if (is_empty || items.length === 0) {
-    return (
-      <div className="rounded-2xl border border-[var(--color-border)] bg-white p-8 text-center">
-        <ShoppingBag size={40} className="mx-auto mb-3 text-slate-200" />
-        <p className="text-sm text-[var(--color-muted)]">Your cart is empty</p>
-        <p className="mt-1 font-[var(--font-mono)] text-xs font-medium text-[var(--color-muted)]">
-          0 items · {formatMoney(0, currency)}
-        </p>
-      </div>
-    );
-  }
+  const empty = is_empty || items.length === 0;
 
   const qtyOf = (i: CartItem) => drafts[i.variant_id] ?? i.quantity;
   const setQty = (i: CartItem, q: number) =>
@@ -91,16 +88,25 @@ export function CartSummary({
   const draftSubtotal = items.reduce((s, i) => s + i.unit_price.amount * qtyOf(i), 0);
   const added = highlight_product_id ? items.find((i) => i.product_id === highlight_product_id) : undefined;
   const stepBtn =
-    "flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--color-border)] bg-white hover:border-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-40";
+    "flex h-9 w-9 items-center justify-center rounded-[10px] border border-[var(--line)] bg-[var(--card)] text-[var(--ink)] hover:border-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-40";
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-[var(--color-border)] bg-white shadow-[var(--shadow)]">
-      <div className="flex items-center justify-between border-b border-[var(--color-border)] px-5 py-4">
-        <h3 className="flex items-center gap-2 font-semibold">
-          <ShoppingBag size={16} className="text-[var(--color-primary)]" />
-          {readOnly ? "Earlier cart" : "Your cart"}
-          <span className="rounded-full bg-[var(--color-primary)] px-2 py-0.5 text-[11px] font-semibold text-white">{item_count}</span>
+    <div className="overflow-hidden rounded-[var(--radius-panel)] bg-[var(--card)] text-[var(--ink)]">
+      <div className="flex items-center justify-between border-b border-[var(--line)] px-6 py-5">
+        <h3 className="flex items-center gap-2.5 font-[var(--font-serif)] text-[28px] font-semibold text-[var(--ink)]">
+          {readOnly ? "Earlier cart" : "Your bag"}
+          <span className="rounded-full bg-[var(--accent)] px-2 py-0.5 font-[var(--font-sans)] text-[11px] font-bold text-[var(--ink)]">{item_count}</span>
         </h3>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close bag"
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--card)] text-lg leading-none text-[var(--ink)] hover:border-[var(--ink)]"
+          >
+            ×
+          </button>
+        )}
       </div>
 
       {added && !readOnly && (
@@ -113,7 +119,10 @@ export function CartSummary({
         </div>
       )}
 
-      <ul className="divide-y divide-[var(--color-border)]">
+      {empty ? (
+        <p className="px-6 py-6 text-center text-sm text-[var(--ink-muted)]">Empty bag</p>
+      ) : (
+      <ul className="divide-y divide-[var(--line)]">
         {items.map((item) => {
           const q = qtyOf(item);
           const removing = q === 0;
@@ -123,23 +132,26 @@ export function CartSummary({
           const singleUnit = max <= 1;
           const isNew = !readOnly && item.product_id === highlight_product_id;
           return (
-            <li key={item.variant_id} className={"flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-5 py-4 " + (isNew ? "bg-[var(--color-primary-soft)]" : "")}>
+            <li key={item.variant_id} className={"flex flex-wrap items-center gap-3 px-6 py-3.5 " + (isNew ? "bg-[var(--ph)]" : "")}>
+              {images?.[item.product_id] && (
+                <img src={images[item.product_id]} alt="" className="h-14 w-14 shrink-0 rounded-[10px] bg-[var(--ph)] object-cover" />
+              )}
               <div className={"min-w-0 flex-1 basis-48 " + (removing ? "opacity-50" : "")}>
-                <p className={"truncate text-sm font-medium " + (removing ? "line-through" : "")}>{item.product_name}</p>
-                {showVariant(item.variant_name) && <p className="mt-0.5 text-xs text-[var(--color-muted)]">{item.variant_name}</p>}
-                <p className="mt-0.5 text-xs text-[var(--color-muted)]">{formatMoney(item.unit_price.amount, item.unit_price.currency)} each</p>
+                <p className={"truncate text-[15px] font-semibold " + (removing ? "line-through" : "")}>{item.product_name}</p>
+                {showVariant(item.variant_name) && <p className="mt-0.5 text-[13px] text-[var(--ink-muted)]">{item.variant_name}</p>}
+                <p className="mt-0.5 text-[13px] text-[var(--ink-muted)]">{formatMoney(item.unit_price.amount, item.unit_price.currency)} each</p>
               </div>
 
               {readOnly ? (
-                <span className="text-sm text-[var(--color-muted)]">Qty {item.quantity}</span>
+                <span className="text-sm text-[var(--ink-muted)]">Qty {item.quantity}</span>
               ) : removing ? (
-                <button type="button" onClick={() => setQty(item, item.quantity)} className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm text-[var(--color-primary)] hover:bg-[var(--color-primary-soft)]">
+                <button type="button" onClick={() => setQty(item, item.quantity)} className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-semibold text-[var(--ink)] underline">
                   <Undo2 size={14} /> Undo remove
                 </button>
               ) : singleUnit ? (
                 <div className="flex items-center gap-2">
-                  <span className="text-sm text-[var(--color-muted)]">Qty {q}</span>
-                  <button type="button" onClick={() => setQty(item, 0)} aria-label={`Remove ${item.product_name}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-[var(--color-danger)]">
+                  <span className="text-sm text-[var(--ink-muted)]">Qty {q}</span>
+                  <button type="button" onClick={() => setQty(item, 0)} aria-label={`Remove ${item.product_name}`} className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--ink-muted)] hover:text-[var(--color-danger)]">
                     <Trash2 size={16} />
                   </button>
                 </div>
@@ -152,19 +164,20 @@ export function CartSummary({
                   <button type="button" className={stepBtn} disabled={q >= max} onClick={() => setQty(item, q + 1)} aria-label={`Increase quantity of ${item.product_name}`}>
                     <Plus size={15} />
                   </button>
-                  <button type="button" onClick={() => setQty(item, 0)} aria-label={`Remove ${item.product_name}`} className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-[var(--color-danger)]">
+                  <button type="button" onClick={() => setQty(item, 0)} aria-label={`Remove ${item.product_name}`} className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--ink-muted)] hover:text-[var(--color-danger)]">
                     <Trash2 size={16} />
                   </button>
                 </div>
               )}
 
-              <span className={"w-24 text-right font-[var(--font-mono)] text-sm font-semibold " + (removing ? "opacity-40" : "")}>
+              <span className={"w-24 text-right text-sm font-bold " + (removing ? "opacity-40" : "")}>
                 {formatMoney(item.unit_price.amount * q, item.line_total.currency)}
               </span>
             </li>
           );
         })}
       </ul>
+      )}
 
       {warnings.length > 0 && (
         <div className="mx-5 my-3 rounded-lg bg-[var(--color-warning-bg)] p-3">
@@ -174,27 +187,32 @@ export function CartSummary({
         </div>
       )}
 
-      <div className="border-t border-[var(--color-border)] bg-slate-50/60 px-5 py-4">
-        <div className="mb-4 flex items-center justify-between">
-          <span className="text-sm text-[var(--color-muted)]">{dirty ? "New subtotal" : "Subtotal"}</span>
-          <span className="font-[var(--font-mono)] text-lg font-bold">{formatMoney(dirty ? draftSubtotal : subtotal.amount, currency)}</span>
+      <div className="flex flex-col gap-2.5 border-t border-[var(--line)] px-6 py-4">
+        <div className="flex items-center justify-between text-base">
+          <span className="text-[var(--ink-muted)]">{dirty ? "New total" : "Total"}</span>
+          <strong className="text-xl font-bold text-[var(--ink)]">{formatMoney(dirty ? draftSubtotal : subtotal.amount, currency)}</strong>
         </div>
 
         {!readOnly &&
           (dirty ? (
             <div className="flex gap-2">
-              <button type="button" onClick={() => setDrafts({})} className="h-11 rounded-xl border border-[var(--color-border)] bg-white px-4 text-sm font-medium hover:border-[var(--color-primary)]">
+              <button type="button" onClick={() => setDrafts({})} className="h-11 rounded-full border border-[var(--line)] bg-[var(--card)] px-4 text-sm font-medium text-[var(--ink)] hover:border-[var(--ink)]">
                 Reset
               </button>
-              <button type="button" onClick={() => onUpdateItems?.(changes)} className="h-11 flex-1 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-white hover:bg-[var(--color-primary-hover)]">
+              <button type="button" onClick={() => onUpdateItems?.(changes)} className="h-11 flex-1 rounded-full bg-[var(--ink)] px-4 text-sm font-semibold text-[var(--paper)] hover:bg-[#2c2f38]">
                 Update cart ({changes.length} {changes.length === 1 ? "change" : "changes"})
               </button>
             </div>
           ) : (
-            <button type="button" onClick={onCheckout} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] font-semibold text-white hover:bg-[var(--color-primary-hover)]">
-              <CreditCard size={16} /> Proceed to checkout
+            <button type="button" onClick={onCheckout} disabled={empty} className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--ink)] font-semibold text-[var(--paper)] hover:bg-[#2c2f38] disabled:cursor-default disabled:opacity-40">
+              <CreditCard size={16} /> Checkout
             </button>
           ))}
+        {onEmptyCart && !readOnly && !empty && (
+          <button type="button" onClick={onEmptyCart} className="w-full rounded-full border border-[var(--line)] py-2.5 text-sm font-semibold text-[var(--ink)] hover:border-[var(--ink)]">
+            Empty bag
+          </button>
+        )}
       </div>
     </div>
   );

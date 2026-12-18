@@ -1,6 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import "./globals.css";
+
+// Fonts load at runtime via <link> (build-time next/font fetching is blocked here).
+const FONTS_HREF =
+  "https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,600;0,700;1,500;1,600&family=Inter:wght@400;500;600;700&display=swap";
 import { MetaPixelPageView } from "@/components/analytics/MetaPixelPageView";
 import { AuthProvider } from "@/context/AuthContext";
 
@@ -24,6 +28,11 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link rel="stylesheet" href={FONTS_HREF} />
+      </head>
       <Script
         id="meta-pixel"
         strategy="beforeInteractive"

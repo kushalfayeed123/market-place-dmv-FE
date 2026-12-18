@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Product as BackendProduct } from "@/lib/api/client";
 import {
   CATALOG_PRODUCT_SECTIONS,
+  filterCatalogProducts,
   groupCatalogProducts,
   toUiProduct,
 } from "./catalogProductUtils";
@@ -80,5 +81,33 @@ describe("catalog product type sections", () => {
 
     expect(digital.product_types).toEqual(["digital"]);
     expect(groups.digital.map((product) => product.id)).toEqual(["product-id"]);
+  });
+});
+
+describe("filterCatalogProducts (live shelf search)", () => {
+  const products = [
+    toUiProduct(backendProduct({ id: "p1", title: "Leather bag", category_id: null })),
+    toUiProduct(backendProduct({ id: "p2", title: "Monstera plant", description: "Great for a small flat" })),
+    toUiProduct(backendProduct({ id: "p3", title: "Mechanical keyboard" })),
+  ];
+
+  it("returns everything for an empty or whitespace query", () => {
+    expect(filterCatalogProducts(products, "")).toHaveLength(3);
+    expect(filterCatalogProducts(products, "   ")).toHaveLength(3);
+  });
+
+  it("matches name, category and description case-insensitively", () => {
+    expect(filterCatalogProducts(products, "LEATHER").map((p) => p.id)).toEqual(["p1"]);
+    expect(filterCatalogProducts(products, "flat").map((p) => p.id)).toEqual(["p2"]);
+    expect(filterCatalogProducts(products, "keyboard").map((p) => p.id)).toEqual(["p3"]);
+  });
+
+  it("requires every word to match (multi-word queries narrow the shelves)", () => {
+    expect(filterCatalogProducts(products, "leather bag").map((p) => p.id)).toEqual(["p1"]);
+    expect(filterCatalogProducts(products, "leather plant")).toHaveLength(0);
+  });
+
+  it("ignores merchant placeholder labels", () => {
+    expect(filterCatalogProducts(products, "merchant #")).toHaveLength(0);
   });
 });
