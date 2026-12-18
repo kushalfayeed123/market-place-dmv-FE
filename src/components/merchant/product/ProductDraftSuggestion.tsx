@@ -50,6 +50,7 @@ export function ProductDraftSuggestion({
   currency,
   confidence,
   reasoning,
+  image_caption,
   onApprove,
   onEdit,
   disabled,
