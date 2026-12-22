@@ -1677,6 +1677,10 @@ export default function App() {
         `category_name=${s.category_name ?? ""}; ` +
         `fulfillment_type=${s.fulfillment_type ?? "physical"}; ` +
         `price_minor=${s.suggested_price_minor ?? 0}; currency=${s.currency ?? "NGN"}. ` +
+        "Resolve category_name to a real category_id via get_categories. " +
+        "Pass status='active' so the product is published in the catalog. " +
+        "If the system says I don't have a merchant/store yet, ask me for " +
+        "my business name and call onboard_merchant first, then create it. " +
         "Then attach the photo I sent earlier as the product image.";
       sendToAgent(instruction);
     } else if (action === "edit_draft") {
@@ -1786,7 +1790,7 @@ export default function App() {
       <section className="py-14 pb-10">
         <div className="max-w-7xl mx-auto px-5 sm:px-8">
           <h1 className="font-[var(--font-serif)] font-semibold text-[clamp(48px,7vw,88px)] leading-[0.96] tracking-[-0.03em] m-0 mb-5 max-w-[12ch] text-[var(--ink)]">
-            Shop by <em className="italic font-medium">asking.</em>
+            Say it <em className="italic font-medium">Buy It.</em>
           </h1>
           <p className="text-[19px] text-[var(--ink-muted)] max-w-[52ch] mb-7">
                   markto is a marketplace of independent sellers. Describe what you need in plain English, and the assistant will narrow the shelves to match.
@@ -1930,7 +1934,7 @@ export default function App() {
 
       <footer className="border-t border-[var(--line)] py-6 text-sm text-[var(--ink-muted)]">
         <div className="max-w-7xl mx-auto px-5 sm:px-8 flex justify-between gap-4 flex-wrap">
-          <span>markto AI · Prototype marketplace</span>
+          <span>markto AI · Agentic marketplace</span>
           <span>Prices in Naira (₦)</span>
         </div>
       </footer>

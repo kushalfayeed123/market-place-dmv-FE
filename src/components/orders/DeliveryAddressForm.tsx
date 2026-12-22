@@ -73,28 +73,28 @@ export function DeliveryAddressForm({
         </p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-xs font-medium">Full name *
+        <label className="text-xs font-medium text-[var(--color-foreground)]">Full name *
           <input className={inputClass} name="full_name" autoComplete="name" required maxLength={120} />
         </label>
-        <label className="text-xs font-medium">Phone *
+        <label className="text-xs font-medium text-[var(--color-foreground)]">Phone *
           <input className={inputClass} name="phone" type="tel" autoComplete="tel" required maxLength={40} />
         </label>
-        <label className="text-xs font-medium sm:col-span-2">Address *
+        <label className="text-xs font-medium sm:col-span-2 text-[var(--color-foreground)]">Address *
           <input className={inputClass} name="address_line_1" autoComplete="address-line1" required maxLength={240} />
         </label>
-        <label className="text-xs font-medium sm:col-span-2">Apartment, suite, etc.
+        <label className="text-xs font-medium sm:col-span-2 text-[var(--color-foreground)]">Apartment, suite, etc.
           <input className={inputClass} name="address_line_2" autoComplete="address-line2" maxLength={240} />
         </label>
-        <label className="text-xs font-medium">City *
+        <label className="text-xs font-medium text-[var(--color-foreground)]">City *
           <input className={inputClass} name="city" autoComplete="address-level2" required maxLength={120} />
         </label>
-        <label className="text-xs font-medium">State / region *
+        <label className="text-xs font-medium text-[var(--color-foreground)]">State / region *
           <input className={inputClass} name="state" autoComplete="address-level1" required maxLength={120} />
         </label>
-        <label className="text-xs font-medium">Postal code
+        <label className="text-xs font-medium text-[var(--color-foreground)]">Postal code
           <input className={inputClass} name="postal_code" autoComplete="postal-code" maxLength={32} />
         </label>
-        <label className="text-xs font-medium">Country *
+        <label className="text-xs font-medium text-[var(--color-foreground)]">Country *
           <input className={inputClass} name="country" autoComplete="country-name" defaultValue="Nigeria" required maxLength={120} />
         </label>
       </div>
